@@ -1,6 +1,7 @@
 """Runtime configuration, loaded from environment variables / .env."""
 from functools import lru_cache
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,6 +44,15 @@ class Settings(BaseSettings):
     ai_timeout_seconds: int = 60
 
     seed_demo_data: bool = True
+
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg_driver(cls, v: str) -> str:
+        # Render / Heroku hand out postgres:// or postgresql:// URLs; SQLAlchemy needs the psycopg 3 driver name.
+        for prefix in ("postgres://", "postgresql://"):
+            if v.startswith(prefix):
+                return "postgresql+psycopg://" + v[len(prefix):]
+        return v
 
 
 @lru_cache
