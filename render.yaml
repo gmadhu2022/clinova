@@ -77,7 +77,7 @@ services:
       # API calls go to the backend, so the browser sees one origin (no CORS, cookies work).
       - type: rewrite
         source: /api/*
-        destination: https://clinova-api.onrender.com/api/*   # ADDRESS of the backend
+        destination: https://clinova-api-ilbd.onrender.com   # ADDRESS of the backend
       # Single-page app: every other path serves index.html (deep links like /subjects work).
       - type: rewrite
         source: /*

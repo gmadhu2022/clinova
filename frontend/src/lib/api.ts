@@ -40,6 +40,10 @@ async function request<T>(method: string, path: string, body?: unknown, isForm =
   const ct = res.headers.get("content-type") ?? "";
   const data = ct.includes("application/json") ? await res.json() : await res.text();
   if (!res.ok) {
+    if (typeof data === "string" && /<html|<!doctype/i.test(data)) {
+      const title = data.match(/<title>([^<]*)<\/title>/i)?.[1]?.trim();
+      throw new ApiError(res.status, `The Clinova server is not reachable (${title || `HTTP ${res.status}`}). Check that the backend service is running.`, {}, data);
+    }
     const detail = (data as { detail?: unknown })?.detail ?? data;
     if (typeof detail === "string") throw new ApiError(res.status, detail, {}, data);
     if (detail && typeof detail === "object" && "message" in detail) {
