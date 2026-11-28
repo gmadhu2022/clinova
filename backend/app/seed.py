@@ -471,6 +471,10 @@ def build(api: Api) -> None:
 
 
 def main():
+    from .config import get_settings
+    if "--if-enabled" in sys.argv and not get_settings().seed_demo_data:
+        print("SEED_DEMO_DATA is off — skipping demo data.")
+        return
     if "--reset" in sys.argv:
         if engine.dialect.name == "sqlite":
             engine.dispose()
