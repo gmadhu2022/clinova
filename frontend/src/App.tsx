@@ -8,6 +8,7 @@ import Login from "./pages/Login";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Subjects = lazy(() => import("./pages/Subjects"));
+const SubjectDetails = lazy(() => import("./pages/SubjectDetails"));
 const DataEntry = lazy(() => import("./pages/DataEntry"));
 const FormEntry = lazy(() => import("./pages/FormEntry"));
 const AIEntry = lazy(() => import("./pages/AIEntry"));
@@ -45,6 +46,7 @@ export default function App() {
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
           <Route path="subjects" element={<Subjects />} />
+          <Route path="subjects/:subjectId" element={<SubjectDetails />} />
           <Route path="ecrf" element={<DataEntry />} />
           <Route path="ecrf/ai" element={<AIEntry />} />
           <Route path="ecrf/form/:fiId" element={<FormEntry />} />

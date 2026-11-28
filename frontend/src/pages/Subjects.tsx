@@ -64,6 +64,7 @@ export default function Subjects() {
           qc.invalidateQueries({ queryKey: ["subjects"] });
           toast.success(`Subject ${s.screening_number} enrolled — screening visit activated`);
           setAdding(false);
+          nav(`/subjects/${s.id}`);
         }}
       />
     );
@@ -124,7 +125,7 @@ export default function Subjects() {
                     return (
                       <tr key={r.id} className="border-t border-line/70 hover:bg-mist/40">
                         <td className="td sticky left-0 z-10 bg-white">
-                          <button className="font-mono text-[13px] font-semibold text-navy-800 hover:underline" onClick={() => nav(`/ecrf?subject=${r.id}`)}>{r.screening_number}</button>
+                          <button className="font-mono text-[13px] font-semibold text-navy-800 hover:underline" onClick={() => nav(`/subjects/${r.id}`)}>{r.screening_number}</button>
                           <div className="text-[11px] text-slate-400">{r.site.split(" - ")[0]}{r.randomization_number ? ` · ${r.randomization_number}` : ""}{s?.is_test ? " · UAT" : ""}</div>
                         </td>
                         <td className="td font-medium">{r.initials}</td>
@@ -153,6 +154,7 @@ export default function Subjects() {
                           {menu === r.id && s && (
                             <div className="rise absolute right-4 z-20 mt-1 w-52 rounded-2xl bg-white p-1.5 text-left shadow-2xl ring-1 ring-line" onMouseLeave={() => setMenu(null)}>
                               <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-mist" onClick={() => nav(`/ecrf?subject=${r.id}`)}><FileCheck2 className="size-4" /> Open eCRF</button>
+                              <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-mist" onClick={() => nav(`/subjects/${r.id}`)}><SquarePen className="size-4" /> Subject details</button>
                               {can("data.entry") && <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-mist" onClick={() => (setStatusFor(s), setMenu(null))}><SquarePen className="size-4" /> Change status</button>}
                               {can("subject.randomize") && !s.randomization_number && ["SCREENED", "ENROLLED"].includes(s.status) && captureOpen && (
                                 <button className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm hover:bg-mist" onClick={() => (setRandFor(s), setMenu(null))}><Dices className="size-4" /> Randomize (IWRS)</button>
@@ -227,7 +229,7 @@ function AddSubject({ sites, studyNumber, defaultSite, onBack, onDone }: { sites
   );
 }
 
-function StatusModal({ subject, onClose }: { subject: SubjectSummary; onClose: () => void }) {
+export function StatusModal({ subject, onClose }: { subject: SubjectSummary; onClose: () => void }) {
   const { studyId } = useAuth();
   const qc = useQueryClient();
   const [status, setStatus] = useState(subject.status);
@@ -262,7 +264,7 @@ function StatusModal({ subject, onClose }: { subject: SubjectSummary; onClose: (
   );
 }
 
-function RandomizeModal({ subject, onClose }: { subject: SubjectSummary; onClose: () => void }) {
+export function RandomizeModal({ subject, onClose }: { subject: SubjectSummary; onClose: () => void }) {
   const { studyId, study } = useAuth();
   const qc = useQueryClient();
   const [result, setResult] = useState<SubjectSummary | null>(null);

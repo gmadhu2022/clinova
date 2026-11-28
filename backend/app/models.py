@@ -381,6 +381,18 @@ class ItemData(Base):
     field: Mapped[FieldDef] = relationship()
 
 
+class FormComment(Base):
+    """Page-level comment on a CRF page ("Add Comment"), e.g. a note for the monitor. Audited, never edited."""
+    __tablename__ = "form_comments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    form_instance_id: Mapped[int] = mapped_column(ForeignKey("form_instances.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    author: Mapped[Optional[User]] = relationship()
+
+
 # --------------------------------------------------------------------------- data cleaning
 class Query(TimestampMixin, Base):
     __tablename__ = "queries"

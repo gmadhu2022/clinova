@@ -128,13 +128,14 @@ export default function Dashboard() {
         </div>
       </Card>
 
-      <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
+      <div className="grid gap-6">
         <Card className="rise overflow-hidden">
           <CardHeader title="Site review queue" subtitle={`${data.study.code} · ${siteId ? "selected site" : "all sites"}`} icon={<Users className="size-4" />} />
           <div className="overflow-x-auto px-2 pb-3">
             <table className="w-full">
               <thead>
                 <tr>
+                  <th className="th">Study name</th>
                   <th className="th">Site</th>
                   <th className="th">Enrolled</th>
                   <th className="th text-center">Open queries</th>
@@ -144,11 +145,12 @@ export default function Dashboard() {
                 </tr>
               </thead>
               <tbody>
-                {data.site_queue.length > 1 && (() => {
+                {data.site_queue.length > 0 && (() => {
                   const t = data.site_queue.reduce((a, s) => ({ enrolled: a.enrolled + s.enrolled, target: a.target + s.target, open: a.open + s.open_queries, ans: a.ans + s.answered_queries, sdv: a.sdv + s.ready_for_sdv, left: a.left + s.left_to_enroll }), { enrolled: 0, target: 0, open: 0, ans: 0, sdv: 0, left: 0 });
                   return (
                     <tr className="border-t border-line/70 bg-mist/50">
-                      <td className="td"><div className="font-semibold text-navy-900">{data.study.code.split("/").slice(-3, -2)[0] || "This study"} · All sites</div><div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">This study · total</div></td>
+                      <td className="td"><div className="font-semibold text-navy-900">{data.study.code.split("/").slice(-3, -2)[0] || data.study.code}</div><div className="text-[10.5px] font-semibold tracking-wider text-slate-400 uppercase">This study</div></td>
+                      <td className="td"><div className="font-semibold text-navy-900">All sites</div><div className="text-[10.5px] font-semibold tracking-wider text-slate-400 uppercase">Total</div></td>
                       <td className="td w-36"><div className="text-[13px] font-medium">{t.enrolled} <span className="text-slate-400">/ {t.target}</span></div><Progress value={(100 * t.enrolled) / (t.target || 1)} className="mt-1.5" /></td>
                       <td className="td text-center font-semibold">{t.open}</td>
                       <td className="td text-center font-semibold">{t.ans}</td>
@@ -159,6 +161,7 @@ export default function Dashboard() {
                 })()}
                 {data.site_queue.map((s) => (
                   <tr key={s.site_id} className="border-t border-line/70 hover:bg-mist/60">
+                    <td className="td"><div className="font-semibold text-navy-900">{data.study.code.split("/").slice(-3, -2)[0] || data.study.code}</div><div className="text-[10.5px] font-semibold tracking-wider text-slate-400 uppercase">{siteId ? "Selected study" : "Site"}</div></td>
                     <td className="td">
                       <div className="font-semibold text-navy-900">{s.site}</div>
                       <div className="text-xs text-slate-500">{s.pi}</div>
@@ -173,6 +176,7 @@ export default function Dashboard() {
                     <td className="td text-center font-medium">{s.answered_queries}</td>
                     <td className="td text-center font-medium">{s.ready_for_sdv}</td>
                     <td className="td text-[12.5px] text-slate-600">
+                      <div className="text-[10.5px] font-semibold tracking-wider text-slate-400 uppercase">{siteId ? "Selected site" : "Need to do"}</div>
                       {s.open_queries} open · {s.ready_for_sdv} SDV · {s.left_to_enroll} left to enroll
                     </td>
                   </tr>

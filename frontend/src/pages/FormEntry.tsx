@@ -37,6 +37,8 @@ export default function FormEntry() {
   const [reasonAction, setReasonAction] = useState<null | "UNSDV" | "UNFREEZE">(null);
   const [missing, setMissing] = useState<Record<string, string> | null>(null);
   const [queryReport, setQueryReport] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const { data: subj } = useQuery({
     queryKey: ["subject", studyId, fi?.subject.id],
     queryFn: () => api.get<SubjectDetail>(`/studies/${studyId}/subjects/${fi!.subject.id}`),
@@ -186,9 +188,19 @@ export default function FormEntry() {
               <span className="flex items-center gap-1"><Flag className="size-3 fill-orange-400 text-orange-500" /> Re-opened</span>
               <span className="flex items-center gap-1"><Flag className="size-3 fill-sky-400 text-sky-500" /> Closed</span>
             </span>
-            <button className="ml-auto flex items-center gap-1.5 rounded-full bg-mist px-3 py-1 font-medium ring-1 ring-line hover:bg-white" onClick={() => setQueryReport(true)}>
-              <Flag className={clsx("size-3.5", activeQ.length ? "fill-amber-400 text-amber-500" : "text-slate-400")} /> Show Query ({fi.queries.length})
-            </button>
+            <span className="ml-auto flex flex-wrap items-center gap-2">
+              <button className="flex items-center gap-1.5 rounded-full bg-mist px-3 py-1 font-medium ring-1 ring-line hover:bg-white" onClick={() => setCommentsOpen(true)}>
+                <MessageSquarePlus className="size-3.5 text-navy-700" /> Add Comment
+              </button>
+              {can("data.entry") && !fi.ever_submitted && fi.status === "INCOMPLETE" && (
+                <button className="flex items-center gap-1.5 rounded-full bg-mist px-3 py-1 font-medium text-critical ring-1 ring-line hover:bg-rose-50" onClick={() => setDeleting(true)}>
+                  <Trash2 className="size-3.5" /> Delete
+                </button>
+              )}
+              <button className="flex items-center gap-1.5 rounded-full bg-mist px-3 py-1 font-medium ring-1 ring-line hover:bg-white" onClick={() => setQueryReport(true)}>
+                <Flag className={clsx("size-3.5", activeQ.length ? "fill-amber-400 text-amber-500" : "text-slate-400")} /> Show Query ({fi.queries.length})
+              </button>
+            </span>
           </div>
           <div className="card overflow-hidden">
             <div className="flex items-center justify-between border-b border-line bg-mist/60 px-6 py-3.5">
@@ -315,6 +327,21 @@ export default function FormEntry() {
       </div>
 
       <AuditDrawer formId={fi.id} field={auditField} open={auditField !== undefined} onClose={() => setAuditField(undefined)} />
+      {commentsOpen && <CommentsModal fiId={fi.id} title={fi.form.name} onClose={() => setCommentsOpen(false)} />}
+      <ReasonModal
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title={`Delete ${fi.form.name} data`}
+        description="All values entered on this page are removed and the page returns to Not started. Open system queries on it are closed. Every removed value stays in the audit trail with this reason."
+        confirmLabel="Delete page data"
+        onSubmit={async (reason) => {
+          const d = await api.post<FormInstanceDetail>(`/studies/${studyId}/forms/${id}/clear`, { reason });
+          qc.setQueryData(["form", studyId, id], d);
+          qc.invalidateQueries({ queryKey: ["subject"] });
+          qc.invalidateQueries({ queryKey: ["subjects"] });
+          toast.success("Page data deleted");
+        }}
+      />
       <ReasonModal
         open={!!reasonFor}
         onClose={() => setReasonFor(null)}
@@ -559,6 +586,43 @@ function QueryReport({ open, onClose, fi, onEdit }: { open: boolean; onClose: ()
         </table>
       )}
       <button className="mt-4 text-[13px] text-navy-700 underline" onClick={() => download(`/studies/${studyId}/forms/${fi.id}/queries.csv`, `query_report_${fi.form.short_name}.csv`)}>Download</button>
+    </Modal>
+  );
+}
+
+
+type FormComment = { id: number; text: string; author: string | null; author_email: string | null; created_at: string };
+
+/** "Add Comment": page-level notes (e.g. for the monitor), kept with author and time, never edited. */
+function CommentsModal({ fiId, title, onClose }: { fiId: number; title: string; onClose: () => void }) {
+  const { studyId } = useAuth();
+  const qc = useQueryClient();
+  const [text, setText] = useState("");
+  const { data = [], isLoading } = useQuery({ queryKey: ["form-comments", fiId], queryFn: () => api.get<FormComment[]>(`/studies/${studyId}/forms/${fiId}/comments`) });
+  const add = useMutation({
+    mutationFn: () => api.post(`/studies/${studyId}/forms/${fiId}/comments`, { text }),
+    onSuccess: () => {
+      setText("");
+      qc.invalidateQueries({ queryKey: ["form-comments", fiId] });
+      qc.invalidateQueries({ queryKey: ["form-audit", fiId] });
+      toast.success("Comment added");
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+  return (
+    <Modal open onClose={onClose} title="Page comments" subtitle={title} width="max-w-xl"
+      footer={<><Button variant="secondary" onClick={onClose}>Close</Button><Button icon={<MessageSquarePlus className="size-4" />} disabled={text.trim().length < 2} loading={add.isPending} onClick={() => add.mutate()}>Add Comment</Button></>}>
+      <Field label="New comment">
+        <textarea className="input min-h-24" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Source document re-checked with the investigator" />
+      </Field>
+      <div className="mt-4 space-y-2">
+        {isLoading ? <Spinner /> : !data.length ? <p className="text-[13px] text-slate-500">No comments on this page yet.</p> : data.map((c) => (
+          <div key={c.id} className="rounded-xl bg-mist/70 px-4 py-3 ring-1 ring-line">
+            <p className="text-[13.5px]">{c.text}</p>
+            <p className="mt-1 text-[11.5px] text-slate-500">{c.author ?? c.author_email} · {fmtDateTime(c.created_at)}</p>
+          </div>
+        ))}
+      </div>
     </Modal>
   );
 }

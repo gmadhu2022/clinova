@@ -50,7 +50,7 @@ export interface Site {
   enrolled: number;
 }
 
-export interface QueryCounts { open: number; answered: number; closed: number }
+export interface QueryCounts { open: number; answered: number; closed: number; system_open?: number; user_open?: number; system_answered?: number; user_answered?: number }
 
 export interface SubjectSummary {
   id: number;

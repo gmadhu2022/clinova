@@ -11,9 +11,9 @@ from sqlalchemy.orm import Session
 from .. import audit
 from ..database import get_db
 from ..deps import StudyCtx, confirm_signature, study_ctx
-from ..models import (AuditLog, Deviation, ESignature, FieldDef, FormDef, FormInstance, ItemData, Query, QueryMessage,
+from ..models import (AuditLog, Deviation, ESignature, FieldDef, FormComment, FormDef, FormInstance, ItemData, Query, QueryMessage,
                       Site, Subject, SubjectVisit, VisitDef)
-from ..schemas import (AIExtractIn, FormSaveIn, ReviewIn, SubjectIn, SubjectStatusIn, VisitActivateIn, VisitUpdateIn)
+from ..schemas import (AIExtractIn, ClearFormIn, CommentIn, FormSaveIn, ReviewIn, SubjectIn, SubjectStatusIn, VisitActivateIn, VisitUpdateIn)
 from ..security import signature_manifest_hash
 from ..services import ai_extract
 from ..services.edit_checks import derive, formula_refs, is_visible, run_check, validate_value
@@ -59,13 +59,24 @@ def _a(db, ctx: StudyCtx, action, entity, eid, subject_id=None, **kw):
 
 
 # ============================================================== subjects
+def _counts_out(rows) -> dict:
+    """Totals plus the system (edit check) / user (DM, CRA, medical) split shown on the CRF Section table."""
+    out = {"open": 0, "answered": 0, "closed": 0, "system_open": 0, "user_open": 0, "system_answered": 0, "user_answered": 0}
+    for status, origin, n in rows:
+        key = {"OPEN": "open", "REOPENED": "open", "RESPONDED": "answered", "CLOSED": "closed"}.get(status)
+        if not key:
+            continue
+        out[key] += n
+        if key != "closed":
+            out[("system_" if origin == "SYSTEM" else "user_") + key] += n
+    return out
+
+
 def _query_counts(db: Session, **where) -> dict:
-    q = select(Query.status, func.count()).group_by(Query.status)
+    q = select(Query.status, Query.origin, func.count()).group_by(Query.status, Query.origin)
     for k, v in where.items():
         q = q.where(getattr(Query, k) == v)
-    counts = dict(db.execute(q).all())
-    return {"open": counts.get("OPEN", 0) + counts.get("REOPENED", 0), "answered": counts.get("RESPONDED", 0),
-            "closed": counts.get("CLOSED", 0)}
+    return _counts_out(db.execute(q).all())
 
 
 def subject_summary(s: Subject, ctx: StudyCtx, db: Session) -> dict:
@@ -168,8 +179,8 @@ def visit_out(sv: SubjectVisit, db: Session) -> dict:
 
 def _query_counts_visit(db: Session, sv_id: int) -> dict:
     ids = select(FormInstance.id).where(FormInstance.subject_visit_id == sv_id)
-    counts = dict(db.execute(select(Query.status, func.count()).where(Query.form_instance_id.in_(ids)).group_by(Query.status)).all())
-    return {"open": counts.get("OPEN", 0) + counts.get("REOPENED", 0), "answered": counts.get("RESPONDED", 0), "closed": counts.get("CLOSED", 0)}
+    return _counts_out(db.execute(select(Query.status, Query.origin, func.count()).where(Query.form_instance_id.in_(ids))
+                                  .group_by(Query.status, Query.origin)).all())
 
 
 @router.get("/subjects/{subject_id}")
@@ -607,6 +618,67 @@ def form_audit(fi_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Dep
         | ((AuditLog.entity_type == "query") & AuditLog.entity_id.in_(query_ids or [-1]))
     ).order_by(AuditLog.id.desc())).scalars()
     return [audit_out(r) for r in rows]
+
+
+@router.get("/visits/{sv_id}/audit")
+def visit_audit(sv_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
+    """Visit Status Audit: activation, visit date, not-done and status changes of one subject visit."""
+    sv = db.get(SubjectVisit, sv_id)
+    if not sv:
+        raise HTTPException(404, "Visit not found")
+    _subject(db, ctx, sv.subject_id)
+    fi_ids = [f.id for f in sv.forms]
+    rows = db.execute(select(AuditLog).where(
+        ((AuditLog.entity_type == "subject_visit") & (AuditLog.entity_id == sv.id))
+        | ((AuditLog.entity_type == "form_instance") & AuditLog.entity_id.in_(fi_ids or [-1]) & (AuditLog.field == "status"))
+    ).order_by(AuditLog.id.desc())).scalars()
+    return [audit_out(r) for r in rows]
+
+
+@router.get("/forms/{fi_id}/comments")
+def list_comments(fi_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
+    fi = _fi(db, ctx, fi_id)
+    rows = db.execute(select(FormComment).where(FormComment.form_instance_id == fi.id).order_by(FormComment.id.desc())).scalars()
+    return [{"id": c.id, "text": c.text, "author": c.author.full_name if c.author else None,
+             "author_email": c.author.email if c.author else None, "created_at": c.created_at} for c in rows]
+
+
+@router.post("/forms/{fi_id}/comments", status_code=201)
+def add_comment(fi_id: int, body: CommentIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
+    fi = _fi(db, ctx, fi_id)
+    if ctx.study.status == "LOCKED":
+        raise HTTPException(409, "The database is locked")
+    c = FormComment(form_instance_id=fi.id, author_id=ctx.user.id, text=body.text.strip())
+    db.add(c)
+    db.flush()
+    _a(db, ctx, "COMMENT_ADDED", "form_instance", fi.id, fi.subject_id, field="comment", new=c.text)
+    db.commit()
+    return {"id": c.id}
+
+
+@router.post("/forms/{fi_id}/clear")
+def clear_form(fi_id: int, body: ClearFormIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
+    """Delete: remove the data of a page entered by mistake (e.g. wrong subject). Only before the first submission;
+    every removed value stays in the audit trail with the reason."""
+    ctx.require("data.entry")
+    _capture_allowed(ctx)
+    fi = _fi(db, ctx, fi_id)
+    if fi.ever_submitted or fi.status not in ("NOT_STARTED", "INCOMPLETE"):
+        raise HTTPException(409, "Only a page that has never been submitted can be deleted. Change submitted data with a reason instead.")
+    for it in list(fi.items):
+        if it.value is not None:
+            _a(db, ctx, "DATA_DELETED", "form_instance", fi.id, fi.subject_id, field=it.field.column_name, old=it.value, new=None,
+               reason=body.reason)
+        fi.items.remove(it)
+    for q in db.execute(select(Query).where(Query.form_instance_id == fi.id, Query.status.in_(("OPEN", "REOPENED", "RESPONDED")))).scalars():
+        q.status = "CLOSED"
+        q.messages.append(QueryMessage(author_id=ctx.user.id, action="CLOSE", text=f"Page data deleted: {body.reason}"))
+        _a(db, ctx, "QUERY_CLOSED", "query", q.id, fi.subject_id, field="status", old="OPEN", new="CLOSED", reason="Page data deleted")
+    _a(db, ctx, "FORM_DELETED", "form_instance", fi.id, fi.subject_id, field="status", old=fi.status, new="NOT_STARTED", reason=body.reason)
+    fi.status = "NOT_STARTED"
+    db.commit()
+    db.refresh(fi)
+    return form_detail(fi, ctx, db)
 
 
 def audit_out(r: AuditLog) -> dict:

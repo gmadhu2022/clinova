@@ -403,3 +403,11 @@ class DraftVisit(BaseModel):
 class CrfApplyIn(BaseModel):
     forms: list[DraftForm]
     visits: list[DraftVisit] = []
+
+
+class CommentIn(BaseModel):
+    text: str = Field(min_length=2, max_length=2000)
+
+
+class ClearFormIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)

@@ -12,11 +12,13 @@ import { Button, Card, Empty, Field, Modal, Spinner, StatusPill, Tabs, useDeboun
 import { api, errMsg } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtDate } from "../lib/format";
+import { StatusModal } from "./Subjects";
 import type { QueryRow, Stage, SubjectDetail, SubjectSummary, VisitSummary } from "../lib/types";
 
 export function SubjectList({ selected, onSelect }: { selected: number | null; onSelect: (id: number) => void }) {
-  const { studyId, siteId } = useAuth();
+  const { studyId, siteId, can } = useAuth();
   const [q, setQ] = useState("");
+  const [statusFor, setStatusFor] = useState<SubjectSummary | null>(null);
   const dq = useDebounced(q);
   const { data, isLoading, refetch, isFetching } = useQuery({
     queryKey: ["subjects", studyId, siteId, dq, ""],
@@ -43,10 +45,13 @@ export function SubjectList({ selected, onSelect }: { selected: number | null; o
           <Empty title="No patients" />
         ) : (
           data.map((s) => (
-            <button
+            <div
               key={s.id}
+              role="button"
+              tabIndex={0}
               onClick={() => onSelect(s.id)}
-              className={clsx("w-full rounded-2xl p-3.5 text-left ring-1 transition", selected === s.id ? "bg-navy-900/[0.04] ring-2 ring-navy-700" : "bg-white ring-line hover:bg-mist")}
+              onKeyDown={(e) => e.key === "Enter" && onSelect(s.id)}
+              className={clsx("w-full cursor-pointer rounded-2xl p-3.5 text-left ring-1 transition", selected === s.id ? "bg-navy-900/[0.04] ring-2 ring-navy-700" : "bg-white ring-line hover:bg-mist")}
             >
               <div className="flex items-start justify-between">
                 <div>
@@ -57,14 +62,25 @@ export function SubjectList({ selected, onSelect }: { selected: number | null; o
                 </div>
                 {icon(s)}
               </div>
-              <div className="mt-2 flex items-center justify-between">
-                <StatusPill status={s.status} />
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <StatusPill status={s.status} />
+                  {can("data.entry") && !["COMPLETED", "WITHDRAWN", "SCREEN_FAILED"].includes(s.status) && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setStatusFor(s); }}
+                      className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-navy-700 ring-1 ring-line hover:bg-sky-50"
+                    >
+                      Change status
+                    </button>
+                  )}
+                </span>
                 <span className="text-[11px] text-slate-400">{s.progress}%</span>
               </div>
-            </button>
+            </div>
           ))
         )}
       </div>
+      {statusFor && <StatusModal subject={statusFor} onClose={() => setStatusFor(null)} />}
     </Card>
   );
 }
