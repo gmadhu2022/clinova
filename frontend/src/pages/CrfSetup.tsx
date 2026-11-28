@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { ArrowLeft, CalendarDays, CheckCircle2, Copy, Eye, History, LayoutTemplate, Pencil, Plus, RotateCcw, Save, Search, Settings2, Sparkles, Trash2, Upload, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { FieldInput, deriveValue, describeFormula, isVisible } from "../components/FieldInput";
 import { Button, Drawer, Empty, Modal, Spinner, StatusPill } from "../components/ui";
@@ -21,7 +22,10 @@ export function CrfSetup({ editable }: { editable: boolean }) {
   const qc = useQueryClient();
   const [sub, setSub] = useState<Sub>("dynamic");
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState<number | null>(null);
+  const [params, setParams] = useSearchParams();
+  const open = Number(params.get("form")) || null;
+  const view = params.get("view");
+  const setOpen = (id: number | null, v?: "design") => setParams(id ? { s: "crf", form: String(id), ...(v ? { view: v } : {}) } : { s: "crf" });
   const [create, setCreate] = useState(false);
   const [draft, setDraft] = useState<null | "templates" | "protocol">(null);
   const { data, isLoading } = useQuery({ queryKey: ["forms", studyId], queryFn: () => api.get<FormDefRow[]>(`/studies/${studyId}/design/forms`) });
@@ -39,7 +43,8 @@ export function CrfSetup({ editable }: { editable: boolean }) {
   const drop = useMutation({ mutationFn: (id: number) => api.del(`/studies/${studyId}/design/forms/${id}`), onSuccess: () => { inv(); toast.success("CRF dropped"); }, onError: (e) => toast.error(errMsg(e)) });
   const restore = useMutation({ mutationFn: (id: number) => api.post(`/studies/${studyId}/design/forms/${id}/restore`), onSuccess: () => { inv(); toast.success("CRF restored"); } });
 
-  if (open) return <FieldDeclaration formId={open} editable={editable} onBack={() => setOpen(null)} />;
+  if (open && view === "design") return <CrfDesign formId={open} onBack={() => setOpen(open)} />;
+  if (open) return <FieldDeclaration formId={open} editable={editable} onBack={() => setOpen(null)} onDesign={() => setOpen(open, "design")} />;
   return (
     <div className="panel">
       <div className="flex flex-wrap gap-1 border-b border-line bg-mist/60 px-4 pt-3">
@@ -70,7 +75,7 @@ export function CrfSetup({ editable }: { editable: boolean }) {
           <table className="w-full">
             <thead className="bg-mist/70">
               <tr>
-                <th className="th w-10" />
+                <th className="th w-[190px]">Open</th>
                 <th className="th">CRF Name</th>
                 <th className="th">CRF Short Name</th>
                 <th className="th">Display Short</th>
@@ -85,8 +90,17 @@ export function CrfSetup({ editable }: { editable: boolean }) {
             <tbody>
               {rows.map((f) => (
                 <tr key={f.id} className="border-t border-line/70 hover:bg-mist/50">
-                  <td className="td">{!f.is_dropped && <button onClick={() => setOpen(f.id)} className="text-amber-600 hover:text-amber-700" aria-label="Edit"><Pencil className="size-4" /></button>}</td>
-                  <td className="td text-[13px] font-medium uppercase">{f.name}</td>
+                  <td className="td whitespace-nowrap">
+                    {!f.is_dropped && (
+                      <span className="inline-flex gap-1.5">
+                        <button onClick={() => setOpen(f.id)} aria-label="Edit" title="Field Declaration: items, LOVs, derivations" className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-[12px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"><Pencil className="size-3.5" />Fields</button>
+                        <button onClick={() => setOpen(f.id, "design")} title="CRF Design: preview the form as site staff see it" className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2 py-1 text-[12px] font-semibold text-navy-800 ring-1 ring-sky-200 hover:bg-sky-100"><Eye className="size-3.5" />Design</button>
+                      </span>
+                    )}
+                  </td>
+                  <td className="td text-[13px] font-medium uppercase">
+                    {f.is_dropped ? f.name : <button className="text-left font-medium text-navy-800 uppercase hover:underline" onClick={() => setOpen(f.id)}>{f.name}</button>}
+                  </td>
                   <td className="td font-mono text-[12.5px]">{f.short_name}</td>
                   <td className="td font-mono text-[12.5px]">{f.short_name}</td>
                   <td className="td max-w-48 truncate text-[12px] text-slate-500" title={f.visits?.join(", ")}>{f.visits?.join(", ") || "—"}</td>
@@ -98,12 +112,14 @@ export function CrfSetup({ editable }: { editable: boolean }) {
                     {f.is_dropped ? (
                       editable && <Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />} onClick={() => restore.mutate(f.id)}>Restore</Button>
                     ) : (
-                      editable && (
+                      <span className="inline-flex items-center gap-1.5">
+                        {editable && (
                         <>
                           <button className="rounded p-1.5 text-slate-400 hover:bg-white hover:text-ink" title="Copy CRF" onClick={() => copy.mutate(f.id)}><Copy className="size-4" /></button>
                           <button className="rounded p-1.5 text-slate-400 hover:bg-white hover:text-critical" title="Drop CRF" onClick={() => drop.mutate(f.id)}><Trash2 className="size-4" /></button>
                         </>
-                      )
+                        )}
+                      </span>
                     )}
                   </td>
                 </tr>
@@ -122,14 +138,13 @@ export function CrfSetup({ editable }: { editable: boolean }) {
 // ----------------------------------------------------------------------------------------- field declaration grid
 type Row = Partial<FieldDef> & { _dirty?: boolean; _key: string };
 
-function FieldDeclaration({ formId, editable, onBack }: { formId: number; editable: boolean; onBack: () => void }) {
+function FieldDeclaration({ formId, editable, onBack, onDesign }: { formId: number; editable: boolean; onBack: () => void; onDesign: () => void }) {
   const { studyId, study } = useAuth();
   const qc = useQueryClient();
   const { data: form, isLoading } = useQuery({ queryKey: ["form-def", studyId, formId], queryFn: () => api.get<FormDefRow>(`/studies/${studyId}/design/forms/${formId}`) });
   const { data: lovs = [] } = useQuery({ queryKey: ["lovs", studyId], queryFn: () => api.get<CodeList[]>(`/studies/${studyId}/design/code-lists`) });
   const [rows, setRows] = useState<Row[]>([]);
   const [q, setQ] = useState("");
-  const [preview, setPreview] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const [auditFor, setAuditFor] = useState<Row | null>(null);
   const [adv, setAdv] = useState<Row | null>(null);
@@ -181,7 +196,7 @@ function FieldDeclaration({ formId, editable, onBack }: { formId: number; editab
           <Button size="sm" variant="secondary" icon={<ArrowLeft className="size-3.5" />} onClick={onBack}>Back</Button>
           <Button size="sm" variant="secondary" icon={<History className="size-3.5" />} onClick={() => setDeleted(true)}>Deleted Audit</Button>
           {editable && <Button size="sm" icon={<Save className="size-3.5" />} loading={saving} disabled={!dirty.length} onClick={apply}>Apply Changes{dirty.length ? ` (${dirty.length})` : ""}</Button>}
-          <Button size="sm" icon={<Eye className="size-3.5" />} onClick={() => setPreview(true)}>Open Design CRF</Button>
+          <Button size="sm" icon={<Eye className="size-3.5" />} onClick={() => (dirty.length ? toast.warning("Apply Changes first: unsaved rows are not shown in CRF Design") : onDesign())}>Open Design CRF</Button>
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
@@ -276,9 +291,6 @@ function FieldDeclaration({ formId, editable, onBack }: { formId: number; editab
       </div>
       <div className="flex justify-between px-5 py-2 text-[12px] text-slate-400"><span>{dirty.length ? `${dirty.length} row(s) changed — Apply Changes to save` : ""}</span><span>1 - {shown.length}</span></div>
 
-      <Modal open={preview} onClose={() => setPreview(false)} title={`CRF Design · ${form.name}`} width="max-w-3xl">
-        <DesignPreview fields={rows as FieldDef[]} name={form.name} />
-      </Modal>
       {deleted && <DeletedAudit onClose={() => setDeleted(false)} />}
       {auditFor && <FieldAudit row={auditFor} onClose={() => setAuditFor(null)} />}
       {adv && adv.id && <FieldEditor formId={formId} field={adv} lovs={lovs} fields={rows.filter((x) => x.id) as FieldDef[]} onClose={() => setAdv(null)} onSaved={inv} />}
@@ -292,8 +304,29 @@ function FieldDeclaration({ formId, editable, onBack }: { formId: number; editab
   );
 }
 
+/** Study Setup > CRF Setup > Field Declaration > CRF Design: the form as site staff will see it. */
+function CrfDesign({ formId, onBack }: { formId: number; onBack: () => void }) {
+  const { studyId } = useAuth();
+  const { data: form, isLoading } = useQuery({ queryKey: ["form-def", studyId, formId], queryFn: () => api.get<FormDefRow>(`/studies/${studyId}/design/forms/${formId}`) });
+  if (isLoading || !form) return <Spinner />;
+  return (
+    <div className="panel">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-mist/60 px-5 py-3">
+        <div>
+          <div className="text-[14px] font-semibold tracking-wide uppercase">{form.name}</div>
+          <div className="text-[12px] text-slate-500">CRF Design preview · {form.short_name} · {form.fields?.length ?? 0} items · values typed here are not saved</div>
+        </div>
+        <Button size="sm" variant="secondary" icon={<ArrowLeft className="size-3.5" />} onClick={onBack}>Back</Button>
+      </div>
+      <div className="p-5">
+        {form.fields?.length ? <DesignPreview fields={form.fields} name={form.name} bare /> : <Empty title="No items declared yet" />}
+      </div>
+    </div>
+  );
+}
+
 /** Octalsoft-style design CRF: label on the left, control on the right. */
-export function DesignPreview({ fields, name }: { fields: FieldDef[]; name: string }) {
+export function DesignPreview({ fields, name, bare }: { fields: FieldDef[]; name: string; bare?: boolean }) {
   const [raw, setVals] = useState<Record<string, string | null>>({});
   const vals = useMemo(() => {
     const out = { ...raw };
@@ -302,7 +335,7 @@ export function DesignPreview({ fields, name }: { fields: FieldDef[]; name: stri
   }, [raw, fields]);
   return (
     <div className="overflow-hidden rounded-2xl ring-1 ring-line">
-      <div className="bg-mist px-4 py-2.5 text-[13px] font-semibold tracking-wide uppercase">{name}</div>
+      {!bare && <div className="bg-mist px-4 py-2.5 text-[13px] font-semibold tracking-wide uppercase">{name}</div>}
       <div className="divide-y divide-line/60">
         {[...fields].sort((a, b) => a.sequence - b.sequence).filter((f) => isVisible(f, vals)).map((f) =>
           f.item_type === "HEADER" ? (

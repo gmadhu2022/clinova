@@ -214,3 +214,11 @@ body, .app-bg {
   body { background: white; }
   .card { box-shadow: none; }
 }
+
+/* Slow zoom on the login slideshow photo */
+@keyframes kenburns {
+  from { transform: scale(1.02); }
+  to { transform: scale(1.12); }
+}
+.kenburns { animation: kenburns 8s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .kenburns { animation: none; } }

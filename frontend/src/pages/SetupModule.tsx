@@ -36,12 +36,24 @@ const SECTIONS: { id: string; label: string }[] = [
 ];
 
 export default function SetupModule() {
-  const { study, can, me } = useAuth();
+  const { study, studyId, can, me } = useAuth();
   const [params, setParams] = useSearchParams();
   const sec = params.get("s") ?? "study";
   const [creating, setCreating] = useState(false);
   const editable = can("design.edit") && study?.status === "DESIGN";
   const label = SECTIONS.find((s) => s.id === sec)?.label ?? "Study Setup";
+  const formId = sec === "crf" ? Number(params.get("form")) || null : null;
+  const view = params.get("view");
+  const { data: openForm } = useQuery({
+    queryKey: ["form-def", studyId, formId],
+    queryFn: () => api.get<FormDefRow>(`/studies/${studyId}/design/forms/${formId}`),
+    enabled: !!formId && !!studyId,
+  });
+  const crumbs: { label: string; go?: () => void }[] = [{ label, go: () => setParams({ s: sec }) }];
+  if (formId) {
+    crumbs.push({ label: `Field Declaration${openForm ? ` (${openForm.name})` : ""}`, go: () => setParams({ s: "crf", form: String(formId) }) });
+    if (view === "design") crumbs.push({ label: "CRF Design" });
+  }
   const body: Record<string, ReactNode> = {
     study: study && <Info study={study} />,
     docs: <Docs />,
@@ -65,9 +77,17 @@ export default function SetupModule() {
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 text-[14px] text-slate-500">
-          <span className="font-medium text-navy-800">{study?.code}: Study Setup</span>
-          <ChevronRight className="size-4" />
-          <span className="text-ink">{label}</span>
+          <button className="font-medium text-navy-800 hover:underline" onClick={() => setParams({ s: "study" })}>{study?.code}: Study Setup</button>
+          {crumbs.map((c, n) => (
+            <span key={c.label} className="flex items-center gap-1.5">
+              <ChevronRight className="size-4" />
+              {c.go && n < crumbs.length - 1 ? (
+                <button className="font-medium text-navy-700 hover:underline" onClick={c.go}>{c.label}</button>
+              ) : (
+                <span className="text-ink">{c.label}</span>
+              )}
+            </span>
+          ))}
         </div>
         <div className="flex items-center gap-2">
           {study && <StatusPill status={study.status} label={study.status === "DESIGN" ? "Design — editable" : `${study.status === "LIVE" ? "Production" : study.status} — CRF design read-only`} />}

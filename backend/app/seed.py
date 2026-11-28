@@ -41,36 +41,48 @@ class Api:
         self.c = client
         self.tokens: dict[str, str] = {}
 
+    def _login(self, email: str) -> None:
+        r = self.c.post("/api/v1/auth/login", json={"email": email, "password": PW})
+        r.raise_for_status()
+        self.tokens[email] = r.json()["access_token"]
+
     def as_(self, email: str) -> "Api":
         if email not in self.tokens:
-            r = self.c.post("/api/v1/auth/login", json={"email": email, "password": PW})
-            r.raise_for_status()
-            self.tokens[email] = r.json()["access_token"]
+            self._login(email)
         self.who = email
         return self
 
-    def _h(self):
-        return {"Authorization": f"Bearer {self.tokens[self.who]}"}
+    def _call(self, method: str, path: str, body=None):
+        # Sessions last 30 minutes; a seed against a remote database can take longer, so sign in again on 401.
+        for attempt in (1, 2):
+            kw = {"headers": {"Authorization": f"Bearer {self.tokens[self.who]}"}}
+            if method != "get":
+                kw["json"] = body
+            r = getattr(self.c, method)("/api/v1" + path, **kw)
+            if r.status_code == 401 and attempt == 1:
+                self._login(self.who)
+                continue
+            return r
 
     def get(self, path):
-        r = self.c.get("/api/v1" + path, headers=self._h())
+        r = self._call("get", path)
         assert r.status_code < 300, (path, r.status_code, r.text)
         return r.json()
 
     def post(self, path, body=None, ok=True):
-        r = self.c.post("/api/v1" + path, json=body, headers=self._h())
+        r = self._call("post", path, body)
         if ok:
             assert r.status_code < 300, (self.who, path, r.status_code, r.text)
         return r.json()
 
     def put(self, path, body, ok=True):
-        r = self.c.put("/api/v1" + path, json=body, headers=self._h())
+        r = self._call("put", path, body)
         if ok:
             assert r.status_code < 300, (self.who, path, r.status_code, r.text)
         return r.json()
 
     def patch(self, path, body):
-        r = self.c.patch("/api/v1" + path, json=body, headers=self._h())
+        r = self._call("patch", path, body)
         assert r.status_code < 300, (self.who, path, r.status_code, r.text)
         return r.json()
 
@@ -136,7 +148,8 @@ def build(api: Api) -> None:
         "RACE": lov(api, sid, "RACE", [("IND", "Indian"), ("AIAN", "American Indian or Alaska Native"), ("ASN", "Asian"),
                                        ("BLK", "Black or African American"), ("NHPI", "Native Hawaiian or other Pacific Islander"),
                                        ("WHT", "White"), ("OTH", "Other")]),
-        "REPRO": lov(api, sid, "REPRO", [("CBP", "Of child-bearing potential"), ("PM", "Post-menopausal"), ("SS", "Surgically sterile")]),
+        "REPRO": lov(api, sid, "REPRO", [("Y", "Yes - of child-bearing potential"), ("N", "No - not of child-bearing potential")]),
+        "NCBP": lov(api, sid, "NCBP", [("PM", "Post-menopausal"), ("SS", "Surgically sterile")]),
         "CONTRA": lov(api, sid, "CONTRA", [("HBC", "Hormonal birth control"), ("DBM", "Double barrier method"), ("IUD", "Intra-uterine device"), ("ABS", "Abstinence"), ("OTH", "Other")]),
         "NRM": lov(api, sid, "NRM", [("N", "Normal"), ("ANCS", "Abnormal, not clinically significant"), ("ACS", "Abnormal, clinically significant"), ("ND", "Not done")]),
         "SEV": lov(api, sid, "SEV", [("MILD", "Mild"), ("MOD", "Moderate"), ("SEV", "Severe")]),
@@ -191,7 +204,11 @@ def build(api: Api) -> None:
         {"column_name": "DMGRC", "label": "Race", "item_type": "SELECT", "lov": "RACE", "mandatory": True},
         {"column_name": "DMGOSPR", "label": "If other, please specify", "item_type": "TEXT", "size": 100, "visible_if": {"field": "DMGRC", "equals": "OTH"}},
         {"column_name": "DMGREP", "label": "Reproductive status", "item_type": "SELECT", "lov": "REPRO", "visible_if": {"field": "DMGSL", "equals": "F"}, "mandatory": True},
-        {"column_name": "DMGCON", "label": "Method of contraception", "item_type": "CHECKBOX", "lov": "CONTRA", "visible_if": {"field": "DMGREP", "equals": "CBP"}},
+        {"column_name": "DMGCON", "label": "If Yes, specify the method of contraception", "item_type": "SELECT", "lov": "CONTRA", "visible_if": {"field": "DMGREP", "equals": "Y"}, "mandatory": True},
+        {"column_name": "DMGCONOT", "label": "Other: If Other, please specify", "item_type": "TEXT", "size": 100, "visible_if": {"field": "DMGCON", "equals": "OTH"}, "mandatory": True},
+        {"column_name": "DMGNCBP", "label": "If No, select the reason", "item_type": "SELECT", "lov": "NCBP", "visible_if": {"field": "DMGREP", "equals": "N"}, "mandatory": True},
+        {"column_name": "DMGPMDT", "label": "Postmenopausal date", "item_type": "DATE", "visible_if": {"field": "DMGNCBP", "equals": "PM"}, "mandatory": True},
+        {"column_name": "DMGSSDT", "label": "Surgical sterilization date", "item_type": "DATE", "visible_if": {"field": "DMGNCBP", "equals": "SS"}, "mandatory": True},
     ], seq=30)
     F["MH"] = form("Medical / Surgical History", "MH", [
         {"column_name": "MHYN", "label": "Any relevant medical or surgical history?", "item_type": "YESNO", "mandatory": True},
@@ -384,7 +401,7 @@ def build(api: Api) -> None:
         fill(fm["IE"], {"IEINC": "Y", "IEEXC": "N"})
         dmg = {"DMGSL": sex, "DMGDOB": dob, "DMGH": "168" if sex == "M" else "156", "DMGETH": "NHL", "DMGRC": "IND"}
         if sex == "F":
-            dmg["DMGREP"] = "PM"
+            dmg.update({"DMGREP": "N", "DMGNCBP": "PM", "DMGPMDT": "2012-06-15"})
         fill(fm["DMG"], dmg)
         fill(fm["MH"], {"MHYN": "Y", "MHTERM": "Hypertension", "MHSTDAT": "2015-UN-UN", "MHONGO": "Y"} if initials != "TES" else {"MHYN": "N"})
         vs = {"VSPERF": "Y", "VSSYS": "128", "VSDIA": "82", "VSPULSE": "76", "VSTEMP": "36.8", "VSRESP": "16", "VSWT": "71.5", "VSHT": "168"}
