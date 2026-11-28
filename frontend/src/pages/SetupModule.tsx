@@ -41,6 +41,9 @@ export default function SetupModule() {
   const sec = params.get("s") ?? "study";
   const [creating, setCreating] = useState(false);
   const editable = can("design.edit") && study?.status === "DESIGN";
+  // Post-production change: CRF pages, items, value lists and edit checks stay editable in UAT / Production (audited);
+  // the visit schedule only changes in the design environment.
+  const postProd = can("design.edit") && (study?.status === "UAT" || study?.status === "LIVE");
   const label = SECTIONS.find((s) => s.id === sec)?.label ?? "Study Setup";
   const formId = sec === "crf" ? Number(params.get("form")) || null : null;
   const view = params.get("view");
@@ -65,9 +68,9 @@ export default function SetupModule() {
     team: <Team />,
     delegation: <Delegation />,
     schedule: <Schedule editable={editable} />,
-    crf: <CrfSetup editable={editable} />,
-    lov: <Lovs editable={editable} />,
-    checks: <Checks editable={editable} />,
+    crf: <CrfSetup editable={editable || postProd} live={postProd} />,
+    lov: <Lovs editable={editable || postProd} />,
+    checks: <Checks editable={editable || postProd} />,
     query: <QuerySetup />,
     lab: <LabPages />,
     crfstatus: <CrfStatus />,
@@ -90,7 +93,7 @@ export default function SetupModule() {
           ))}
         </div>
         <div className="flex items-center gap-2">
-          {study && <StatusPill status={study.status} label={study.status === "DESIGN" ? "Design — editable" : `${study.status === "LIVE" ? "Production" : study.status} — CRF design read-only`} />}
+          {study && <StatusPill status={study.status} label={study.status === "DESIGN" ? "Design — editable" : `${study.status === "LIVE" ? "Production" : study.status} — ${postProd ? "post-production changes audited" : "CRF design read-only"}`} />}
           {me?.is_superuser && <Button size="sm" variant="gradient" icon={<Plus className="size-3.5" />} onClick={() => setCreating(true)}>New study</Button>}
         </div>
       </div>

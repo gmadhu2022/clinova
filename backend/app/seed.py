@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from .database import Base, SessionLocal, engine
 from .main import app
-from .models import Study, User
+from .models import CodeList, FieldDef, FormDef, ItemData, Study, User
 from .security import hash_password
 
 PW = "Clinova@2026"
@@ -487,6 +487,72 @@ def build(api: Api) -> None:
     api.post(f"{P2}/team", {"email": "dm@clinova.com", "role": "DATA_MANAGER", "access_basis": "User Access Form · study start-up"})
 
 
+def upgrade_demo(db) -> list[str]:
+    """Bring an existing demo study (seeded by an older version) up to the current Demographics design:
+    Reproductive status Yes/No, contraception method + Other, If No reason, Postmenopausal / Surgical sterilization date.
+    Idempotent and non-destructive: existing answers are converted, nothing is deleted."""
+    done: list[str] = []
+    study = db.execute(select(Study).where(Study.code == STUDY_CODE)).scalar()
+    dmg = study and db.execute(select(FormDef).where(FormDef.study_id == study.id, FormDef.short_name == "DMG")).scalar()
+    if not dmg:
+        return done
+    fields = {f.column_name: f for f in dmg.fields}
+    if "DMGNCBP" in fields:
+        return done
+
+    def lov(name, items):
+        cl = db.execute(select(CodeList).where(CodeList.study_id == study.id, CodeList.name == name)).scalar()
+        if not cl:
+            cl = CodeList(study_id=study.id, name=name, items=items)
+            db.add(cl)
+        else:
+            cl.items = items
+        db.flush()
+        return cl
+
+    repro = lov("REPRO", [{"code": "Y", "label": "Yes - of child-bearing potential"}, {"code": "N", "label": "No - not of child-bearing potential"}])
+    ncbp = lov("NCBP", [{"code": "PM", "label": "Post-menopausal"}, {"code": "SS", "label": "Surgically sterile"}])
+    rep_f = fields.get("DMGREP")
+    con = fields.get("DMGCON")
+    if rep_f:
+        rep_f.code_list_id = repro.id
+    if con:
+        con.item_type, con.label, con.mandatory = "SELECT", "If Yes, specify the method of contraception", True
+        con.visible_if = {"field": "DMGREP", "equals": "Y"}
+    base = max(f.sequence for f in dmg.fields) + 10
+    new = [
+        dict(column_name="DMGCONOT", label="Other: If Other, please specify", item_type="TEXT", size=100, mandatory=True,
+             visible_if={"field": "DMGCON", "equals": "OTH"}),
+        dict(column_name="DMGNCBP", label="If No, select the reason", item_type="SELECT", code_list_id=ncbp.id, mandatory=True,
+             visible_if={"field": "DMGREP", "equals": "N"}),
+        dict(column_name="DMGPMDT", label="Postmenopausal date", item_type="DATE", mandatory=True,
+             visible_if={"field": "DMGNCBP", "equals": "PM"}),
+        dict(column_name="DMGSSDT", label="Surgical sterilization date", item_type="DATE", mandatory=True,
+             visible_if={"field": "DMGNCBP", "equals": "SS"}),
+    ]
+    made = {}
+    for i, kw in enumerate(new):
+        if kw["column_name"] not in fields:
+            fd = FieldDef(form_id=dmg.id, sequence=base + i * 10, **kw)
+            db.add(fd)
+            made[kw["column_name"]] = fd
+    db.flush()
+    # convert old answers: PM / SS -> No + reason (+ a demo date), CBP -> Yes
+    if rep_f:
+        for it in db.execute(select(ItemData).where(ItemData.field_id == rep_f.id)).scalars():
+            old = it.value
+            if old in ("PM", "SS"):
+                it.value = "N"
+                db.add(ItemData(form_instance_id=it.form_instance_id, field_id=made["DMGNCBP"].id, value=old))
+                date_f = made["DMGPMDT" if old == "PM" else "DMGSSDT"]
+                db.add(ItemData(form_instance_id=it.form_instance_id, field_id=date_f.id, value="2012-06-15"))
+            elif old == "CBP":
+                it.value = "Y"
+    db.commit()
+    done.append(f"Demographics upgraded: {', '.join(made) or 'no new items'}")
+    return done
+
+
 def main():
     from .config import get_settings
     if "--if-enabled" in sys.argv and not get_settings().seed_demo_data:
@@ -504,7 +570,8 @@ def main():
     with TestClient(app) as client:
         with SessionLocal() as db:
             if db.execute(select(Study).where(Study.code == STUDY_CODE)).scalar():
-                print("Demo study already present — nothing to do.")
+                for line in upgrade_demo(db) or ["Demo study already present and up to date — nothing to do."]:
+                    print(line)
                 return
             admin = db.execute(select(User).where(User.email == "admin@clinova.com")).scalar()
             admin.password_hash, admin.must_change_password = hash_password(PW), False

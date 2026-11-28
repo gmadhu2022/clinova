@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { FieldInput, deriveValue, describeFormula, isVisible } from "../components/FieldInput";
-import { Button, Drawer, Empty, Modal, Spinner, StatusPill } from "../components/ui";
+import { Button, Drawer, Empty, Modal, Spinner, StatusPill, Toggle } from "../components/ui";
 import { api, errMsg } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtDateTime, titleCase } from "../lib/format";
@@ -17,7 +17,7 @@ const AUTOFILL = ["", "SCREENING_NUMBER", "SUBJECT_INITIALS", "VISIT_DATE", "TOD
 const CRF_TYPE: Record<string, string> = { SIMPLE: "Simple CRF", PARENT: "Visit Parent Page", CHILD: "Visit Child Page", LOG: "Multi Column (log)" };
 type Sub = "dynamic" | "static" | "multi" | "dropped";
 
-export function CrfSetup({ editable }: { editable: boolean }) {
+export function CrfSetup({ editable, live = false }: { editable: boolean; live?: boolean }) {
   const { studyId } = useAuth();
   const qc = useQueryClient();
   const [sub, setSub] = useState<Sub>("dynamic");
@@ -44,8 +44,10 @@ export function CrfSetup({ editable }: { editable: boolean }) {
   const restore = useMutation({ mutationFn: (id: number) => api.post(`/studies/${studyId}/design/forms/${id}/restore`), onSuccess: () => { inv(); toast.success("CRF restored"); } });
 
   if (open && view === "design") return <CrfDesign formId={open} onBack={() => setOpen(open)} />;
-  if (open) return <FieldDeclaration formId={open} editable={editable} onBack={() => setOpen(null)} onDesign={() => setOpen(open, "design")} />;
+  if (open) return <><LiveNotice live={live} /><FieldDeclaration formId={open} editable={editable} onBack={() => setOpen(null)} onDesign={() => setOpen(open, "design")} /></>;
   return (
+    <>
+    <LiveNotice live={live} />
     <div className="panel">
       <div className="flex flex-wrap gap-1 border-b border-line bg-mist/60 px-4 pt-3">
         {([["dynamic", "Dynamic Pages CRF Setup"], ["static", "Static Pages CRF Setup"], ["multi", "Multi Column CRF Setup"], ["dropped", "Dropped CRFs"]] as [Sub, string][]).map(([id, l]) => (
@@ -61,7 +63,7 @@ export function CrfSetup({ editable }: { editable: boolean }) {
             <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
             <input className="input h-9 w-64 py-1 pl-9" placeholder="Search: all text columns" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
-          {editable && sub !== "dropped" && (
+          {editable && !live && sub !== "dropped" && (
             <>
               <Button size="sm" variant="secondary" icon={<LayoutTemplate className="size-3.5 text-navy-700" />} onClick={() => setDraft("templates")}>Template library</Button>
               <Button size="sm" variant="secondary" icon={<Sparkles className="size-3.5 text-violet-600" />} onClick={() => setDraft("protocol")}>Generate from protocol (AI)</Button>
@@ -131,6 +133,18 @@ export function CrfSetup({ editable }: { editable: boolean }) {
       <div className="px-5 py-2 text-right text-[12px] text-slate-400">1 - {rows.length}</div>
       {create && <CreateForm onClose={() => setCreate(false)} onDone={(id) => setOpen(id)} />}
       {draft && <CrfBuilder mode={draft} onClose={() => setDraft(null)} />}
+    </div>
+    </>
+  );
+}
+
+function LiveNotice({ live }: { live: boolean }) {
+  if (!live) return null;
+  return (
+    <div className="mb-4 rounded-2xl bg-amber-50 px-5 py-3 text-[13px] text-amber-900 ring-1 ring-amber-200">
+      <b>Post-production change.</b> This study is live: edits to items, labels, value lists, skip logic and edit checks apply to
+      the production CRF immediately and are recorded in the audit trail. Items that already hold subject data cannot be deleted or
+      change type, column or value list. The visit schedule (which pages belong to which visit) is fixed once the study is live.
     </div>
   );
 }
@@ -307,6 +321,7 @@ function FieldDeclaration({ formId, editable, onBack, onDesign }: { formId: numb
 /** Study Setup > CRF Setup > Field Declaration > CRF Design: the form as site staff will see it. */
 function CrfDesign({ formId, onBack }: { formId: number; onBack: () => void }) {
   const { studyId } = useAuth();
+  const [skip, setSkip] = useState(false);
   const { data: form, isLoading } = useQuery({ queryKey: ["form-def", studyId, formId], queryFn: () => api.get<FormDefRow>(`/studies/${studyId}/design/forms/${formId}`) });
   if (isLoading || !form) return <Spinner />;
   return (
@@ -316,18 +331,26 @@ function CrfDesign({ formId, onBack }: { formId: number; onBack: () => void }) {
           <div className="text-[14px] font-semibold tracking-wide uppercase">{form.name}</div>
           <div className="text-[12px] text-slate-500">CRF Design preview · {form.short_name} · {form.fields?.length ?? 0} items · values typed here are not saved</div>
         </div>
-        <Button size="sm" variant="secondary" icon={<ArrowLeft className="size-3.5" />} onClick={onBack}>Back</Button>
+        <div className="flex items-center gap-3">
+          <Toggle checked={skip} onChange={setSkip} label={skip ? "Skip logic applied" : "All items shown"} />
+          <Button size="sm" variant="secondary" icon={<ArrowLeft className="size-3.5" />} onClick={onBack}>Back</Button>
+        </div>
       </div>
       <div className="p-5">
-        {form.fields?.length ? <DesignPreview fields={form.fields} name={form.name} bare /> : <Empty title="No items declared yet" />}
+        {form.fields?.length ? <DesignPreview fields={form.fields} name={form.name} bare showAll={!skip} /> : <Empty title="No items declared yet" />}
       </div>
     </div>
   );
 }
 
 /** Octalsoft-style design CRF: label on the left, control on the right. */
-export function DesignPreview({ fields, name, bare }: { fields: FieldDef[]; name: string; bare?: boolean }) {
+export function DesignPreview({ fields, name, bare, showAll = false }: { fields: FieldDef[]; name: string; bare?: boolean; showAll?: boolean }) {
   const [raw, setVals] = useState<Record<string, string | null>>({});
+  const labelOf = (c: string) => fields.find((x) => x.column_name === c)?.label ?? c;
+  const optionLabel = (c: string, code: string) => {
+    const t = fields.find((x) => x.column_name === c);
+    return t?.item_type === "YESNO" ? (code === "Y" ? "Yes" : code === "N" ? "No" : code) : t?.options?.find((o) => o.code === code)?.label ?? code;
+  };
   const vals = useMemo(() => {
     const out = { ...raw };
     for (const f of fields) if (f.derived_formula) out[f.column_name] = deriveValue(f, out, null);
@@ -337,12 +360,17 @@ export function DesignPreview({ fields, name, bare }: { fields: FieldDef[]; name
     <div className="overflow-hidden rounded-2xl ring-1 ring-line">
       {!bare && <div className="bg-mist px-4 py-2.5 text-[13px] font-semibold tracking-wide uppercase">{name}</div>}
       <div className="divide-y divide-line/60">
-        {[...fields].sort((a, b) => a.sequence - b.sequence).filter((f) => isVisible(f, vals)).map((f) =>
+        {[...fields].sort((a, b) => a.sequence - b.sequence).filter((f) => showAll || isVisible(f, vals)).map((f) =>
           f.item_type === "HEADER" ? (
             <div key={f.id ?? f.column_name} className="bg-mist/50 px-4 py-2 text-[12px] font-semibold tracking-wider uppercase">{f.label}</div>
           ) : (
-            <div key={f.id ?? f.column_name} className="grid grid-cols-[1fr_1.2fr] items-center gap-4 px-4 py-2.5">
-              <div className="text-[13.5px] font-medium">{f.label}{f.mandatory && <span className="text-critical"> *</span>} :</div>
+            <div key={f.id ?? f.column_name} className={clsx("grid grid-cols-[1fr_1.2fr] items-center gap-4 px-4 py-2.5", showAll && f.visible_if && !isVisible(f, vals) && "bg-slate-50/70")}>
+              <div>
+                <div className="text-[13.5px] font-medium">{f.label}{f.mandatory && <span className="text-critical"> *</span>} :</div>
+                {f.visible_if?.field && (
+                  <div className="mt-0.5 text-[11px] text-sky-700">Shown when {labelOf(f.visible_if.field)} = {optionLabel(f.visible_if.field, String(f.visible_if.equals))}</div>
+                )}
+              </div>
               <div>
                 <FieldInput field={{ ...f, options: f.options ?? [] }} value={vals[f.column_name] ?? null} onChange={(v) => setVals((p) => ({ ...p, [f.column_name]: v }))} />
                 {f.derived_formula && <p className="mt-1 text-[11.5px] text-violet-600">{describeFormula(f.derived_formula, (c) => fields.find((x) => x.column_name === c)?.label ?? (c === "ICDAT" ? "Informed Consent date (ICF form)" : c))}</p>}

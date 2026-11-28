@@ -5,9 +5,9 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..deps import StudyCtx, study_ctx
-from ..models import CodeList, EditCheck, FieldDef, FormDef, FormInstance, VisitDef, VisitForm
+from ..models import CodeList, EditCheck, FieldDef, FormDef, FormInstance, ItemData, VisitDef, VisitForm
 from ..schemas import CodeListIn, EditCheckIn, FieldIn, FormIn, ScheduleIn, VisitIn
-from .studies import _audit, ensure_design
+from .studies import _audit as _study_audit, ensure_design
 
 router = APIRouter(prefix="/studies/{study_id}/design", tags=["CRF design"])
 
@@ -19,9 +19,24 @@ def _owned(obj, ctx: StudyCtx, what: str):
     return obj
 
 
-def _edit(ctx: StudyCtx):
+def _edit(ctx: StudyCtx, live_ok: bool = False):
+    """Design changes. In UAT / Production, CRF pages, items, value lists and edit checks may still be changed as a
+    post-production change (audited, and blocked where it would alter data already entered); the visit schedule is
+    changed only in the DESIGN environment."""
     ctx.require("design.edit")
+    if live_ok and ctx.study.status in ("UAT", "LIVE"):
+        return
     ensure_design(ctx)
+
+
+def _audit(db, ctx: StudyCtx, action, entity, eid, **kw):
+    if ctx.study.status != "DESIGN":
+        kw.setdefault("reason", f"Post-production change ({ctx.study.status} v{ctx.study.version})")
+    _study_audit(db, ctx, action, entity, eid, **kw)
+
+
+def _has_data(db: Session, field_id: int) -> bool:
+    return db.execute(select(ItemData.id).where(ItemData.field_id == field_id, ItemData.value.is_not(None)).limit(1)).scalar() is not None
 
 
 # ----------------------------------------------------------------- visits
@@ -82,7 +97,7 @@ def list_code_lists(ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(ge
 
 @router.post("/code-lists", status_code=201)
 def create_code_list(body: CodeListIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     if db.execute(select(CodeList).where(CodeList.study_id == ctx.study.id, CodeList.name == body.name)).scalar():
         raise HTTPException(409, "A value list with this name already exists")
     c = CodeList(study_id=ctx.study.id, **body.model_dump())
@@ -95,8 +110,13 @@ def create_code_list(body: CodeListIn, ctx: StudyCtx = Depends(study_ctx), db: S
 
 @router.put("/code-lists/{cl_id}")
 def update_code_list(cl_id: int, body: CodeListIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     c = _owned(db.get(CodeList, cl_id), ctx, "Value list")
+    if ctx.study.status != "DESIGN":
+        removed = {i["code"] for i in (c.items or [])} - {i["code"] for i in body.items}
+        if removed:
+            raise HTTPException(409, f"In {ctx.study.status} a value-list code cannot be removed (subject data may use it): "
+                                     f"{', '.join(sorted(removed))}. Change its label or add new codes instead.")
     _audit(db, ctx, "LOV_UPDATED", "code_list", c.id, old=c.items, new=body.items)
     c.name, c.description, c.items = body.name, body.description, body.items
     db.commit()
@@ -148,7 +168,7 @@ def get_form(form_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Dep
 
 @router.post("/forms", status_code=201)
 def create_form(body: FormIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     if db.execute(select(FormDef).where(FormDef.study_id == ctx.study.id, FormDef.short_name == body.short_name)).scalar():
         raise HTTPException(409, "CRF short name already used")
     f = FormDef(study_id=ctx.study.id, **body.model_dump())
@@ -161,7 +181,7 @@ def create_form(body: FormIn, ctx: StudyCtx = Depends(study_ctx), db: Session = 
 
 @router.put("/forms/{form_id}")
 def update_form(form_id: int, body: FormIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     f = _owned(db.get(FormDef, form_id), ctx, "Form")
     for k, v in body.model_dump().items():
         if getattr(f, k) != v:
@@ -174,7 +194,7 @@ def update_form(form_id: int, body: FormIn, ctx: StudyCtx = Depends(study_ctx), 
 
 @router.post("/forms/{form_id}/approve")
 def approve_form(form_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     f = _owned(db.get(FormDef, form_id), ctx, "Form")
     if not f.fields:
         raise HTTPException(400, "Add at least one field before approving the form")
@@ -186,7 +206,7 @@ def approve_form(form_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session =
 
 @router.post("/forms/{form_id}/copy", status_code=201)
 def copy_form(form_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     src = _owned(db.get(FormDef, form_id), ctx, "Form")
     short = (src.short_name[:9] + "_CP")
     n = 1
@@ -208,7 +228,7 @@ def copy_form(form_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = De
 @router.delete("/forms/{form_id}")
 def drop_form(form_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
     """Drop a CRF: it leaves the schedule and is listed under Dropped CRFs, from where it can be restored."""
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     f = _owned(db.get(FormDef, form_id), ctx, "Form")
     if db.execute(select(FormInstance.id).where(FormInstance.form_id == f.id).limit(1)).scalar():
         raise HTTPException(409, "This form already holds subject data and cannot be dropped")
@@ -221,7 +241,7 @@ def drop_form(form_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = De
 
 @router.post("/forms/{form_id}/restore")
 def restore_form(form_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     f = _owned(db.get(FormDef, form_id), ctx, "Form")
     f.is_dropped = False
     f.design_status = "DRAFT"
@@ -239,7 +259,7 @@ def _check_field(body: FieldIn, ctx: StudyCtx, db: Session):
 
 @router.post("/forms/{form_id}/fields", status_code=201)
 def create_field(form_id: int, body: FieldIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     f = _owned(db.get(FormDef, form_id), ctx, "Form")
     _check_field(body, ctx, db)
     if any(x.column_name == body.column_name for x in f.fields):
@@ -256,12 +276,18 @@ def create_field(form_id: int, body: FieldIn, ctx: StudyCtx = Depends(study_ctx)
 
 @router.put("/forms/{form_id}/fields/{field_id}")
 def update_field(form_id: int, field_id: int, body: FieldIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     f = _owned(db.get(FormDef, form_id), ctx, "Form")
     fd = db.get(FieldDef, field_id)
     if not fd or fd.form_id != f.id:
         raise HTTPException(404, "Field not found")
     _check_field(body, ctx, db)
+    if _has_data(db, fd.id):
+        locked = [k for k in ("column_name", "item_type", "code_list_id") if getattr(fd, k) != getattr(body, k)]
+        if locked:
+            raise HTTPException(409, f"{fd.label}: subject data already exists for this item, so its "
+                                     f"{', '.join(k.replace('_id', '').replace('_', ' ') for k in locked)} cannot change. "
+                                     "Labels, mandatory flag, ranges, skip logic and help text can still be edited.")
     for k, v in body.model_dump().items():
         if getattr(fd, k) != v:
             _audit(db, ctx, "FIELD_UPDATED", "field_def", fd.id, field=f"{fd.column_name}.{k}", old=getattr(fd, k), new=v)
@@ -274,11 +300,14 @@ def update_field(form_id: int, field_id: int, body: FieldIn, ctx: StudyCtx = Dep
 
 @router.delete("/forms/{form_id}/fields/{field_id}")
 def delete_field(form_id: int, field_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     f = _owned(db.get(FormDef, form_id), ctx, "Form")
     fd = db.get(FieldDef, field_id)
     if not fd or fd.form_id != f.id:
         raise HTTPException(404, "Field not found")
+    if _has_data(db, fd.id):
+        raise HTTPException(409, f"{fd.label}: subject data already exists for this item, so it cannot be deleted. "
+                                 "Hide it with skip logic or make it non-mandatory instead.")
     _audit(db, ctx, "FIELD_DELETED", "field_def", fd.id, field=fd.column_name, old=fd.label)
     db.delete(fd)
     f.design_status = "DRAFT"
@@ -288,7 +317,7 @@ def delete_field(form_id: int, field_id: int, ctx: StudyCtx = Depends(study_ctx)
 
 @router.post("/forms/{form_id}/reorder")
 def reorder_fields(form_id: int, order: list[int], ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     f = _owned(db.get(FormDef, form_id), ctx, "Form")
     by_id = {x.id: x for x in f.fields}
     for i, fid in enumerate(order):
@@ -345,7 +374,7 @@ def list_edit_checks(ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(g
 
 @router.post("/edit-checks", status_code=201)
 def create_edit_check(body: EditCheckIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     f = _owned(db.get(FormDef, body.form_id), ctx, "Form")
     if not any(x.id == body.field_id for x in f.fields):
         raise HTTPException(400, "Field does not belong to the form")
@@ -359,7 +388,7 @@ def create_edit_check(body: EditCheckIn, ctx: StudyCtx = Depends(study_ctx), db:
 
 @router.put("/edit-checks/{ec_id}")
 def update_edit_check(ec_id: int, body: EditCheckIn, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     e = _owned(db.get(EditCheck, ec_id), ctx, "Edit check")
     _audit(db, ctx, "EDIT_CHECK_UPDATED", "edit_check", e.id, old={"params": e.params, "message": e.message}, new=body.model_dump())
     for k, v in body.model_dump().items():
@@ -370,7 +399,7 @@ def update_edit_check(ec_id: int, body: EditCheckIn, ctx: StudyCtx = Depends(stu
 
 @router.delete("/edit-checks/{ec_id}")
 def delete_edit_check(ec_id: int, ctx: StudyCtx = Depends(study_ctx), db: Session = Depends(get_db)):
-    _edit(ctx)
+    _edit(ctx, live_ok=True)
     e = _owned(db.get(EditCheck, ec_id), ctx, "Edit check")
     _audit(db, ctx, "EDIT_CHECK_DELETED", "edit_check", e.id, old=e.name)
     db.delete(e)
