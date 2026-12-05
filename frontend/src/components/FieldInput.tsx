@@ -120,6 +120,7 @@ export function deriveValue(f: FieldDef, values: Record<string, string | null>, 
     return ageAt(values[cols[0]], ref && DATE_RE.test(ref) ? ref : visitDate);
   }
   if (kind === "AGE_FROM") return ageAt(values[cols[0]], visitDate);
+  if (kind === "AGE_TODAY") return ageAt(values[cols[0]], null);
   if (kind === "BMI") {
     const w = Number(values[cols[0]]), h = Number(values[cols[1]]) / 100;
     return w > 0 && h > 0 ? (w / (h * h)).toFixed(1) : null;
@@ -134,6 +135,7 @@ export function describeFormula(formula: string | null, labelOf: (col: string) =
   const cols = args.split(",").filter(Boolean);
   if (kind === "AGE") return `Auto-calculated: ${cols[1] ? labelOf(cols[1]) : "visit date"} − ${labelOf(cols[0])}`;
   if (kind === "AGE_FROM") return `Auto-calculated: visit date − ${labelOf(cols[0])}`;
+  if (kind === "AGE_TODAY") return `Auto-calculated from ${labelOf(cols[0])} and today's date`;
   if (kind === "BMI") return `Auto-calculated: ${labelOf(cols[0])} ÷ ${labelOf(cols[1])}²`;
   return null;
 }

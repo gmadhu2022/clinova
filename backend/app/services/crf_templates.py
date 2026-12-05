@@ -70,10 +70,10 @@ TEMPLATES: list[dict] = [
     {"key": "DMG", "name": "Demographics", "short_name": "DMG", "category": "Screening",
      "description": "Gender LOV, calendar date of birth and Age auto-calculated from the Informed Consent date.",
      "fields": [
-         f("Gender", "DMGSL", "RADIO", mandatory=True, options=["Male", "Female", "Transgender"], size=10),
+         f("Gender", "DMGSL", "SELECT", mandatory=True, options=["Male", "Female", "Transgender"], size=10),
          f("Date of birth", "DMGDOB", "DATE", mandatory=True),
-         f("Age (years)", "DMGAGE", "NUMBER", size=3, unit="years", derived_formula="AGE:DMGDOB,ICDAT",
-           help_text="Auto-calculated: Informed Consent date − Date of birth"),
+         f("Age (years)", "DMGAGE", "NUMBER", size=3, unit="years", derived_formula="AGE_TODAY:DMGDOB",
+           help_text="Auto-calculated from Date of birth and today's date"),
          f("Height", "DMGH", "NUMBER", size=3, unit="cm", mandatory=True, min_value=120, max_value=210),
          f("Ethnicity", "DMGETH", "SELECT", mandatory=True,
            options=["Hispanic or Latino", "Not Hispanic or Latino", "Not reported"]),

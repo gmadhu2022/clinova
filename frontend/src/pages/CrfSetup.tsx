@@ -43,7 +43,7 @@ export function CrfSetup({ editable, live = false }: { editable: boolean; live?:
   const drop = useMutation({ mutationFn: (id: number) => api.del(`/studies/${studyId}/design/forms/${id}`), onSuccess: () => { inv(); toast.success("CRF dropped"); }, onError: (e) => toast.error(errMsg(e)) });
   const restore = useMutation({ mutationFn: (id: number) => api.post(`/studies/${studyId}/design/forms/${id}/restore`), onSuccess: () => { inv(); toast.success("CRF restored"); } });
 
-  if (open && view === "design") return <CrfDesign formId={open} onBack={() => setOpen(open)} />;
+  if (open && view === "design") return <CrfDesign formId={open} forms={(data ?? []).filter((f) => !f.is_dropped)} onSwitch={(id) => setOpen(id, "design")} onBack={() => setOpen(open)} />;
   if (open) return <><LiveNotice live={live} /><FieldDeclaration formId={open} editable={editable} onBack={() => setOpen(null)} onDesign={() => setOpen(open, "design")} /></>;
   return (
     <>
@@ -319,7 +319,7 @@ function FieldDeclaration({ formId, editable, onBack, onDesign }: { formId: numb
 }
 
 /** Study Setup > CRF Setup > Field Declaration > CRF Design: the form as site staff will see it. */
-function CrfDesign({ formId, onBack }: { formId: number; onBack: () => void }) {
+function CrfDesign({ formId, forms, onSwitch, onBack }: { formId: number; forms: FormDefRow[]; onSwitch: (id: number) => void; onBack: () => void }) {
   const { studyId } = useAuth();
   const [skip, setSkip] = useState(false);
   const { data: form, isLoading } = useQuery({ queryKey: ["form-def", studyId, formId], queryFn: () => api.get<FormDefRow>(`/studies/${studyId}/design/forms/${formId}`) });
@@ -331,7 +331,10 @@ function CrfDesign({ formId, onBack }: { formId: number; onBack: () => void }) {
           <div className="text-[14px] font-semibold tracking-wide uppercase">{form.name}</div>
           <div className="text-[12px] text-slate-500">CRF Design preview · {form.short_name} · {form.fields?.length ?? 0} items · values typed here are not saved</div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <select className="input h-9 w-60 py-1 text-[13px]" value={formId} onChange={(e) => onSwitch(Number(e.target.value))} aria-label="Switch CRF">
+            {forms.map((f) => <option key={f.id} value={f.id}>{f.short_name} · {f.name}</option>)}
+          </select>
           <Toggle checked={skip} onChange={setSkip} label={skip ? "Skip logic applied" : "All items shown"} />
           <Button size="sm" variant="secondary" icon={<ArrowLeft className="size-3.5" />} onClick={onBack}>Back</Button>
         </div>

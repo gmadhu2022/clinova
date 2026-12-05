@@ -221,7 +221,7 @@ export function FieldEditor({ formId, field, lovs, fields, onClose, onSaved }: {
         <Field label="Expected minimum" hint="Out-of-range raises a system query"><input type="number" className="input" value={f.min_value ?? ""} onChange={(e) => set("min_value", e.target.value === "" ? null : Number(e.target.value))} /></Field>
         <Field label="Expected maximum"><input type="number" className="input" value={f.max_value ?? ""} onChange={(e) => set("max_value", e.target.value === "" ? null : Number(e.target.value))} /></Field>
         <Field label="Unit"><input className="input" value={f.unit ?? ""} onChange={(e) => set("unit", e.target.value)} /></Field>
-        <Field label="Derivation" hint="AGE_FROM:DMGDOB or BMI:WEIGHT,HEIGHT"><input className="input font-mono" value={f.derived_formula ?? ""} onChange={(e) => set("derived_formula", e.target.value)} /></Field>
+        <Field label="Derivation" hint="AGE_TODAY:DMGDOB, AGE_FROM:DMGDOB or BMI:WEIGHT,HEIGHT"><input className="input font-mono" value={f.derived_formula ?? ""} onChange={(e) => set("derived_formula", e.target.value)} /></Field>
         <Field label="Help text" className="col-span-2"><input className="input" value={f.help_text ?? ""} onChange={(e) => set("help_text", e.target.value)} /></Field>
         <div className="col-span-2 rounded-2xl bg-mist p-4">
           <div className="mb-2 text-[13px] font-medium">Skip logic — show this field only if</div>

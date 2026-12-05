@@ -502,7 +502,7 @@ curl ${S}/exports/queries.csv -o queries.csv ...`} />
               [<C>item_type</C>, "TEXT, TEXTAREA, NUMBER, DATE, PARTIAL_DATE, TIME, SELECT, RADIO, CHECKBOX, YESNO, HEADER", "Input control: calendar for DATE, 24-hour picker for TIME, value list for choices"],
               [<><C>size</C> / <C>decimals</C></>, "integers", "Maximum characters or digits / digits after the decimal point"],
               [<C>mandatory</C>, "true / false", "Missing-data query on save; blocks submit until answered"],
-              [<C>derived_formula</C>, <><C>AGE:&lt;DOB&gt;,&lt;ICF date&gt;</C> · <C>AGE_FROM:&lt;DOB&gt;</C> · <C>BMI:&lt;wt&gt;,&lt;ht&gt;</C></>, "Read-only, calculated by the server; columns may be on other forms of the subject"],
+              [<C>derived_formula</C>, <><C>AGE_TODAY:&lt;DOB&gt;</C> · <C>AGE:&lt;DOB&gt;,&lt;ICF date&gt;</C> · <C>AGE_FROM:&lt;DOB&gt;</C> · <C>BMI:&lt;wt&gt;,&lt;ht&gt;</C></>, "Read-only, calculated by the server; columns may be on other forms of the subject"],
               [<C>autofill</C>, "VISIT_DATE, TODAY, SCREENING_NUMBER, SUBJECT_INITIALS, KIT_NUMBER, GENDER", "Default value proposed on an empty form, stored when the user saves"],
               [<C>visible_if</C>, <C>{'{"field": "VSPERF", "equals": "N"}'}</C>, "Skip logic: hidden items are cleared and never mandatory"],
               [<C>deviation_if</C>, "an option code, e.g. N", "Files a protocol deviation and raises a query when answered"],

@@ -195,11 +195,11 @@ def build(api: Api) -> None:
         {"column_name": "IENUM", "label": "If criteria not met, specify criterion number(s)", "item_type": "TEXT", "size": 60},
     ], seq=20)
     F["DMG"] = form("Demographics", "DMG", [
-        {"column_name": "DMGSL", "label": "Gender", "item_type": "RADIO", "lov": "SEX", "mandatory": True},
+        {"column_name": "DMGSL", "label": "Gender", "item_type": "SELECT", "lov": "SEX", "mandatory": True},
         {"column_name": "DMGDOB", "label": "Date of birth", "item_type": "DATE", "mandatory": True},
-        {"column_name": "DMGNM", "label": "Age (years)", "item_type": "NUMBER", "size": 3, "derived_formula": "AGE:DMGDOB,ICDAT",
-         "unit": "years", "help_text": "Auto-calculated: Informed Consent date − Date of birth", "min_value": 40, "max_value": 75},
-        {"column_name": "DMGH", "label": "Height", "item_type": "NUMBER", "size": 3, "unit": "cm", "mandatory": True, "min_value": 120, "max_value": 210},
+        {"column_name": "DMGNM", "label": "Age (years)", "item_type": "NUMBER", "size": 3, "derived_formula": "AGE_TODAY:DMGDOB",
+         "unit": "years", "help_text": "Auto-calculated from Date of birth and today's date", "min_value": 40, "max_value": 75},
+        {"column_name": "DMGH", "label": "Height (cm)", "item_type": "NUMBER", "size": 3, "unit": "cm", "mandatory": True, "min_value": 120, "max_value": 210},
         {"column_name": "DMGETH", "label": "Ethnicity", "item_type": "SELECT", "lov": "ETHNIC", "mandatory": True},
         {"column_name": "DMGRC", "label": "Race", "item_type": "SELECT", "lov": "RACE", "mandatory": True},
         {"column_name": "DMGOSPR", "label": "If other, please specify", "item_type": "TEXT", "size": 100, "visible_if": {"field": "DMGRC", "equals": "OTH"}},
@@ -497,7 +497,11 @@ def upgrade_demo(db) -> list[str]:
     if not dmg:
         return done
     fields = {f.column_name: f for f in dmg.fields}
+    changed = _upgrade_gender_age(db, fields)
     if "DMGNCBP" in fields:
+        if changed:
+            db.commit()
+            done.append("Demographics upgraded: " + ", ".join(changed))
         return done
 
     def lov(name, items):
@@ -549,8 +553,32 @@ def upgrade_demo(db) -> list[str]:
             elif old == "CBP":
                 it.value = "Y"
     db.commit()
-    done.append(f"Demographics upgraded: {', '.join(made) or 'no new items'}")
+    done.append(f"Demographics upgraded: {', '.join([*made, *changed]) or 'no new items'}")
     return done
+
+
+def _upgrade_gender_age(db, fields) -> list[str]:
+    """Gender as a --Select-- list and Age calculated from Date of birth and today's date (portal layout)."""
+    out = []
+    if fields.get("DMGH") and fields["DMGH"].label == "Height":
+        fields["DMGH"].label = "Height (cm)"
+        out.append("Height (cm) label")
+    g = fields.get("DMGSL")
+    if g and g.item_type == "RADIO":
+        g.item_type = "SELECT"
+        out.append("Gender as select list")
+    age = fields.get("DMGNM") or fields.get("DMGAGE")
+    dob = fields.get("DMGDOB")
+    if age and dob and age.derived_formula != f"AGE_TODAY:{dob.column_name}":
+        from .services.edit_checks import _age
+        age.derived_formula = f"AGE_TODAY:{dob.column_name}"
+        age.help_text = "Auto-calculated from Date of birth and today's date"
+        dobs = {it.form_instance_id: it.value for it in db.execute(select(ItemData).where(ItemData.field_id == dob.id)).scalars()}
+        for it in db.execute(select(ItemData).where(ItemData.field_id == age.id)).scalars():
+            it.value = _age(dobs.get(it.form_instance_id), None)
+        out.append("Age from date of birth and today")
+    db.flush()
+    return out
 
 
 def main():

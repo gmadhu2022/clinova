@@ -10,7 +10,7 @@ visits to review before anything is created in the Database Builder.
 
 Whichever engine drafts the forms, `enrich` then applies the same deterministic design rules,
 so derived and auto-populated fields are always configured the same way:
-  Age             derived: Informed Consent date − Date of birth (AGE:<DOB>,<ICF date>)
+  Age             derived: Date of birth to today's date (AGE_TODAY:<DOB>)
   BMI             derived: weight / height²
   Date of visit   auto-populated from the visit date
   Screening no. / initials / kit number   auto-populated from the subject record
@@ -47,7 +47,7 @@ Rules for each field:
 - mandatory: true when marked (m), M, mandatory or required.
 - options: option labels for RADIO/SELECT/CHECKBOX (Gender: Male, Female, Transgender unless stated).
 - unit, size (max characters/digits), decimals (digits after the decimal point) when known.
-- derived_formula: Age is NEVER entered: use "AGE:<date of birth column>,<informed consent date column>".
+- derived_formula: Age is NEVER entered: use "AGE_TODAY:<date of birth column>".
   BMI uses "BMI:<weight column>,<height column>". Otherwise null.
 - autofill (auto-populated default): one of {AUTOFILL} or null. Date of visit -> VISIT_DATE,
   informed consent date -> TODAY.
@@ -227,16 +227,14 @@ def enrich(forms: list[dict]) -> list[dict]:
             if fd["autofill"] not in AUTOFILL:
                 fd["autofill"] = None
             lab = fd["label"].lower()
-            # Age: always derived — Informed Consent date minus Date of birth (never typed)
+            # Age: always derived from Date of birth and today's date (never typed)
             if re.match(r"^age\b", lab) and dob:
                 fd.update(item_type="NUMBER", size=3, decimals=None, mandatory=False, unit=fd.get("unit") or "years",
-                          derived_formula=f"AGE:{dob},{icf}" if icf else f"AGE_FROM:{dob}",
-                          help_text="Auto-calculated: Informed Consent date − Date of birth" if icf
-                          else "Auto-calculated from date of birth and the visit date")
+                          derived_formula=f"AGE_TODAY:{dob}", help_text="Auto-calculated from Date of birth and today's date")
             elif re.match(r"^(bmi|body mass index)", lab) and weight and height:
                 fd.update(item_type="NUMBER", size=2, decimals=1, mandatory=False, unit="kg/m²",
                           derived_formula=f"BMI:{weight},{height}", help_text="Auto-calculated: weight (kg) / height (m)²")
-            elif fd["derived_formula"] and not re.fullmatch(r"(AGE|AGE_FROM|BMI):[A-Z0-9_,]+", str(fd["derived_formula"])):
+            elif fd["derived_formula"] and not re.fullmatch(r"(AGE|AGE_FROM|AGE_TODAY|BMI):[A-Z0-9_,]+", str(fd["derived_formula"])):
                 fd["derived_formula"] = None
             # auto-populated defaults
             if fd["item_type"] == "DATE" and re.search(r"(date of visit|visit date)", lab):

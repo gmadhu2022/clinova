@@ -195,8 +195,8 @@ class FieldIn(BaseModel):
     @field_validator("derived_formula")
     @classmethod
     def _formula(cls, v: Optional[str]) -> Optional[str]:
-        if v and not re.fullmatch(r"(AGE_FROM:[A-Z][A-Z0-9_]*|AGE:[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)?|BMI:[A-Z][A-Z0-9_]*,[A-Z][A-Z0-9_]*)", v):
-            raise ValueError("Use AGE:<DOB column>,<reference date column>, AGE_FROM:<DOB column> or BMI:<weight>,<height>")
+        if v and not re.fullmatch(r"(AGE_FROM:[A-Z][A-Z0-9_]*|AGE_TODAY:[A-Z][A-Z0-9_]*|AGE:[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)?|BMI:[A-Z][A-Z0-9_]*,[A-Z][A-Z0-9_]*)", v):
+            raise ValueError("Use AGE_TODAY:<DOB column>, AGE:<DOB column>,<reference date column>, AGE_FROM:<DOB column> or BMI:<weight>,<height>")
         return v or None
 
 

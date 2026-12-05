@@ -77,3 +77,14 @@ def startup():
                         password_hash=hash_password("Clinova@2026"), must_change_password=True))
             db.commit()
             logging.getLogger("clinova").warning("Created bootstrap admin admin@clinova.com / Clinova@2026 — change it now.")
+    if settings.seed_demo_data:
+        # Keep an existing demo study in step with the current CRF design (idempotent, never deletes data),
+        # independent of how the host starts the service.
+        try:
+            from .seed import upgrade_demo
+
+            with SessionLocal() as db:
+                for line in upgrade_demo(db):
+                    logging.getLogger("clinova").warning(line)
+        except Exception:  # never block start-up on the demo upgrade
+            logging.getLogger("clinova").exception("Demo study upgrade failed")

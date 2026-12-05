@@ -90,6 +90,7 @@ def derive(fd: FieldDef, values: dict[str, Optional[str]], ref_date: Optional[st
     AGE:<DOB>,<ICF date>  age in completed years at the Informed Consent date (protocol definition);
                           falls back to the visit date, then today, until the ICF date is entered.
     AGE_FROM:<DOB>        age at the visit date.
+    AGE_TODAY:<DOB>       age in completed years today (the day the page is saved).
     BMI:<weight>,<height> kg / m², one decimal.
     """
     f = fd.derived_formula or ""
@@ -99,6 +100,8 @@ def derive(fd: FieldDef, values: dict[str, Optional[str]], ref_date: Optional[st
         return _age(values.get(cols[0]), ref if ref and DATE_RE.match(ref) else ref_date)
     if f.startswith("AGE_FROM:"):
         return _age(values.get(f.split(":", 1)[1]), ref_date)
+    if f.startswith("AGE_TODAY:"):
+        return _age(values.get(f.split(":", 1)[1]), None)
     if f.startswith("BMI:"):
         w_col, h_col = f.split(":", 1)[1].split(",")
         try:
